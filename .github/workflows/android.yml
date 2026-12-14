@@ -1,0 +1,26 @@
+name: CHAE Android
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: python3 check.py && python3 bundle.py
+      - run: gradle :core:assembleDebug :connect:assembleDebug
+      - run: |
+          tool=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
+          "$tool" dump permissions core/build/outputs/apk/debug/core-debug.apk | tee perms
+          ! grep -q android.permission.INTERNET perms
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-only
+          path: '*/build/outputs/apk/debug/*.apk'
