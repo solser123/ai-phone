@@ -23,7 +23,9 @@ jobs:
           "$tool" dump permissions connect/build/outputs/apk/debug/connect-debug.apk | tee public-perms
           grep -q android.permission.INTERNET public-perms
           if grep -Eq 'READ_CONTACTS|RECORD_AUDIO|READ_SMS' public-perms; then exit 1; fi
-      - uses: actions/upload-artifact@v4
+      - name: Only export the offline UI mockup, never debug APKs
+        uses: actions/upload-artifact@v4
         with:
-          name: test-only
-          path: '*/build/outputs/apk/debug/*.apk'
+          name: preview-only
+          path: CHAE-preview.html
+          if-no-files-found: error
