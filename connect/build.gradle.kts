@@ -11,10 +11,10 @@ android {
     namespace = "kr.chae.connect"
     compileSdk = 35
     defaultConfig {
-        applicationId = "kr.chae.connect"
+        applicationId = "kr.chae.connect.lab"
         minSdk = 31
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = 15
+        versionName = "1.5.0"
     }
 }

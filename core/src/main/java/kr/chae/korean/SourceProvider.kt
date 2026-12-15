@@ -9,7 +9,7 @@ import java.io.File
 import java.io.FileNotFoundException
 
 class SourceProvider: ContentProvider(){
-    companion object { val source=Uri.parse("content://kr.chae.korean.source/CHAE-source.zip") }
+    companion object { val source=Uri.parse("content://kr.chae.korean.lab.source/CHAE-source.zip") }
     override fun onCreate()=true
     override fun getType(uri:Uri)=if(uri==source)"application/zip" else null
     @Synchronized private fun bundle(uri:Uri):File{

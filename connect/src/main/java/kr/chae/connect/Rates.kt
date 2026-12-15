@@ -10,7 +10,7 @@ import javax.net.ssl.HttpsURLConnection
 class Rates:Activity(){
  override fun onCreate(state:Bundle?){
     super.onCreate(state)
-    if(callingPackage!="kr.chae.korean" || packageManager.checkSignatures(packageName,"kr.chae.korean")!=0){finish();return}
+    if(callingPackage!="kr.chae.korean.lab" || packageManager.checkSignatures(packageName,"kr.chae.korean")!=0){finish();return}
     val page=LinearLayout(this).apply{orientation=1;setPadding(55,160,55,50)}
     val note=TextView(this).apply{textSize=19f;text="공개 환율 가져오기\n\nFrankfurter에 미국 달러 기준 원화·엔화·유로 환율을 요청합니다. 서버에 접속 시각과 IP가 노출될 수 있습니다. 대화나 업무 기록은 받지 않습니다."}
     page.addView(note)
