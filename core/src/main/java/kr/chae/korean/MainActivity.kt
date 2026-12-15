@@ -18,7 +18,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private val vault by lazy { Vault(noBackupFilesDir) }
     private var db=org.json.JSONObject()
-    private val rooms=arrayOf("개인","현장","사업","경제")
+    private var rooms=arrayOf("개인","현장","사업","경제")
     private var room="개인"
     private val history by lazy { TextView(this).apply { textSize=16f;setPadding(16,24,16,24);setBackgroundColor(0xffe9f3ef.toInt());setTextColor(0xff12392e.toInt()) } }
     private var speech:SpeechRecognizer?=null
@@ -27,6 +27,7 @@ class MainActivity : Activity() {
     private var prompting=false
     private fun showHistory(){
         brief.text=top()+if(rates.isBlank()) "" else "\n"+rates
+        if(page==2) transcript()
         history.text="  $room  ·  최근 대화\n\n"+db.optString(room,"아직 대화가 없습니다.").takeLast(900)
     }
     private fun saveField(k:String,v:String){
@@ -49,7 +50,7 @@ class MainActivity : Activity() {
             .build().authenticate(android.os.CancellationSignal(),mainExecutor,object:android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
                 override fun onAuthenticationSucceeded(result:android.hardware.biometrics.BiometricPrompt.AuthenticationResult){
                     prompting=false
-                    try{db=vault.load();showHistory();unlocked=true;if(page==3)jump(3);window.decorView.visibility=0}
+                    try{db=vault.load();db.optJSONArray("categories")?.let{a->rooms=Array(a.length()){a.getString(it)}};showHistory();unlocked=true;jump(page);window.decorView.visibility=0}
                     catch(e:Exception){toast("기억을 열 수 없습니다. 앱 데이터를 지우지 마세요.");finish()}
                 }
                 override fun onAuthenticationError(code:Int,msg:CharSequence){toast("기기 잠금 인증이 필요합니다.");finish()}
@@ -57,6 +58,7 @@ class MainActivity : Activity() {
     }
     override fun onStop(){
         serial++;stop("화면 잠금으로 중지");voice.text="마이크 꺼짐";meter.progress=0
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         unlocked=false
         window.decorView.visibility=4
         tts?.stop()
@@ -89,7 +91,7 @@ class MainActivity : Activity() {
             val t=tts
             val voice=t?.voices?.firstOrNull {it.locale.language=="ko" && !it.isNetworkConnectionRequired && "notInstalled" !in it.features.orEmpty()}
             if(t==null || voice==null || t.setVoice(voice)!=0)toast("기기에 한국어 오프라인 음성이 필요합니다.")
-            else t.speak(output.text.toString().take(3900),0,null,"reply")
+            else t.speak(db.optString(room).substringAfterLast("채비서 · ").take(3900),0,null,"reply")
         },button("개발 요청"){development()})
         row(button("업무 추가"){newTask()},button("업무 목록"){taskList()},button("환율 조회"){publicInfo()})
         return box
@@ -151,7 +153,7 @@ class MainActivity : Activity() {
     private fun development(){
         val choices=arrayOf("한국어 응답 개선","음성 인식 오류 점검","업무 추천 개선","오프라인 속도 개선","대화 화면 개선","새 기능 협의","회귀 테스트 및 코드 검토")
         AlertDialog.Builder(this).setTitle("개발 요청 · 항목 선택").setItems(choices){_,n->
-            val spec="CHAE Android 1.5.0 · DEV-"+(n+1)+" · "+choices[n]+"\n첨부된 소스 또는 CHAE 프로젝트 기준으로 작업해 주세요. 가상 데이터로 재현하고 변경 내용과 테스트 결과를 보고해 주세요. 저장 형식 호환, 본체 인터넷 차단, 기기 내 처리 원칙을 유지하고 스마트폰 제어는 제외하세요."
+            val spec="CHAE Android 1.6.0 · DEV-"+(n+1)+" · "+choices[n]+"\n첨부된 소스 또는 CHAE 프로젝트 기준으로 작업해 주세요. 가상 데이터로 재현하고 변경 내용과 테스트 결과를 보고해 주세요. 저장 형식 호환, 본체 인터넷 차단, 기기 내 처리 원칙을 유지하고 스마트폰 제어는 제외하세요."
             fun share(code:Boolean){
                 val send=Intent(Intent.ACTION_SEND).setPackage("com.openai.chatgpt")
                     .setType(if(code)"application/zip" else "text/plain")
@@ -236,55 +238,163 @@ class MainActivity : Activity() {
             }
         }catch(e:Exception){voice.text="음성 인식을 시작하지 못했습니다"}
     }
+    private var draft=""
+    private var capture=true
+    private val thread by lazy{LinearLayout(this).apply{orientation=1}}
+    private val screen by lazy{ScrollView(this)}
+    private fun bottom(){screen.post{screen.fullScroll(android.view.View.FOCUS_DOWN)}}
+    private fun bubble(text:String,mine:Boolean){
+        if(text.isBlank())return
+        val line=LinearLayout(this).apply{gravity=if(mine)android.view.Gravity.END else android.view.Gravity.START}
+        val value=label(text,16f).apply{
+            maxWidth=(resources.displayMetrics.widthPixels*0.76).toInt()
+            setLineSpacing(dp(3).toFloat(),1f)
+            setTextIsSelectable(true)
+        }
+        tile(value,if(mine)0xffffe675.toInt() else -1)
+        line.addView(value,LinearLayout.LayoutParams(-2,-2))
+        thread.addView(line,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+    }
+    private fun transcript(){
+        thread.removeAllViews()
+        val raw=db.optString(room).trim()
+        if(raw.isEmpty() && draft.isEmpty())bubble("안녕하세요. $room 대화방입니다. 무엇을 도와드릴까요?",false)
+        for(t in raw.split(Regex("(?m)(?=^(나|채비서) · )"))){
+            if(t.isBlank())continue
+            bubble(t.removePrefix("나 · ").removePrefix("채비서 · ").trim(),t.startsWith("나 · "))
+        }
+        if(draft.isNotEmpty())bubble(draft,true)
+        bottom()
+    }
     private fun dashboard(layout:LinearLayout,help:Button){
-        val root=LinearLayout(this).apply{orientation=1;setBackgroundColor(0xfff3f6fa.toInt())}
+        val root=LinearLayout(this).apply{orientation=1}
         val nav=LinearLayout(this)
-        val scroll=ScrollView(this)
-        root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));root.addView(nav)
-        scroll.addView(layout)
+        val dock=LinearLayout(this).apply{orientation=1}
+        root.addView(screen,LinearLayout.LayoutParams(-1,0,1f))
+        root.addView(dock);root.addView(nav);screen.addView(layout)
         root.setOnApplyWindowInsetsListener{v,w->
             val i=w.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
             v.setPadding(i.left,i.top,i.right,i.bottom);w
         }
         layout.setPadding(dp(15),dp(14),dp(15),dp(8))
-        fun row(vararg views:Button)=LinearLayout(this).apply{views.forEach{addView(it,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(4,0,4,0)})}}
-        val tools=actions()
-        val roomTools=tools.getChildAt(0);val voiceTools=tools.getChildAt(1);val tasks=tools.getChildAt(2);tools.removeAllViews()
-        val choice=button("답변 길이 · 기본"){}
-        choice.setOnClickListener{
-            val list=arrayOf("빠르게","기본","자세히")
-            AlertDialog.Builder(this).setTitle("답변 길이").setItems(list){_,i->mode=i;choice.text="길이 · "+list[i]}.show()
+        fun row(vararg views:android.view.View)=LinearLayout(this).apply{
+            views.forEach{addView(it,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(4,0,4,0)})}
         }
-        val timeout=button("제한 · 30초"){}
-        timeout.setOnClickListener{AlertDialog.Builder(this).setTitle("대기 제한").setItems(arrayOf("15초","30초","60초","120초")){_,i->limit=listOf(15,30,60,120)[i];timeout.text="제한 · "+limit+"초"}.show()}
-        val halt=Button(this).apply{text="답변 중지";setOnClickListener{stop("중지 요청됨")}}
-        val names=listOf("오늘","음성","대화","접근 관리")
-        val pages=listOf(
-            listOf(label("오늘의 브리핑",25f),brief,tasks,label("무엇을 맡길까요?",19f),button("음성으로 질문 준비"){listen()},button("대화 · 업무 요약 요청"){jump(2);input.setText("지금 우선할 업무를 정리해 줘")},button("개발 요청 보내기"){development()},button("모델과 접근 범위 확인"){jump(3)},help),
-            listOf(label("음성 입력",25f),voice,meter,heard,row(button("말하기"){listen()},button("완료"){speech?.stopListening()},button("취소"){serial++;speech?.cancel();meter.progress=0;voice.text="마이크 꺼짐";heard.text=""}),button("대화에서 수정 후 전송"){jump(2)},label("기기 내 한국어 인식 · 자동 전송 없음")),
-            listOf(label("기기 안에서 대화",22f),roomTools,guide,select,input,row(choice,timeout),ask,timer,halt,output,voiceTools,sample,history),
-            listOf(label("접근 관리",25f),privacy,button("마이크 권한 설정"){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))},button("질문에 넣을 정보 선택"){
-                val keys=arrayOf("profileUse","historyUse","tasksUse","ratesUse")
-                val flags=BooleanArray(4){db.optString(keys[it],"1")=="1"}
-                AlertDialog.Builder(this).setTitle("다음 질문부터 적용").setMultiChoiceItems(arrayOf("내 기억","현재 방 최근 대화","공통 업무 요약","조회한 환율"),flags){_,i,v->flags[i]=v}.setPositiveButton("적용"){_,_->keys.forEachIndexed{i,k->saveField(k,if(flags[i])"1" else "0")};jump(3)}.setNegativeButton("취소",null).show()
-            },label("사진 · PDF · 폴더 · 캘린더 · 연락처 · 알림\n접근하지 않음 · 향후 선택형 지원 예정"),label("정보 선택은 질문에 넣는 범위만 변경합니다. 기록 삭제는 대화방에서 가능합니다."),guide,select)
-        )
-        names.forEachIndexed{i,n->nav.addView(button(n){jump(i)},LinearLayout.LayoutParams(0,-2,1f))}
+        val tools=actions()
+        val controls=tools.getChildAt(0) as LinearLayout
+        val profile=controls.getChildAt(1);val erase=controls.getChildAt(2);controls.removeAllViews()
+        val audio=tools.getChildAt(1) as LinearLayout
+        val read=audio.getChildAt(1);audio.removeAllViews()
+        val tasks=tools.getChildAt(2);tools.removeAllViews()
+        val pref=getSharedPreferences("ui",0)
+        mode=pref.getInt("mode",1);limit=pref.getInt("limit",60);capture=pref.getBoolean("capture",true)
+        val lengths=arrayOf("빠르게","기본","자세히")
+        val delay=listOf(15,30,60,120)
+        fun applyCapture(){
+            if(capture && page==2 && unlocked)window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        val halt=Button(this).apply{text="중지";setOnClickListener{stop("중지 요청")}}
+        val send=LinearLayout(this).apply{
+            gravity=android.view.Gravity.CENTER_VERTICAL
+            addView(button("음성"){listen()})
+            addView(input,LinearLayout.LayoutParams(0,-2,1f))
+            addView(ask)
+        }
+        input.maxLines=4;input.hint="메시지 입력";ask.text="전송"
+        val names=listOf("카테고리","대화","설정")
+        names.forEachIndexed{i,n->nav.addView(button(n){jump(listOf(0,4,3)[i])},LinearLayout.LayoutParams(0,-2,1f))}
         fun style(v:android.view.View){
-            if(v is Button){v.textSize=14f;v.minWidth=0;v.minimumWidth=0;v.setTextColor(ink);tile(v,if(v==ask)mint else -1)}
+            if(v is Button){v.textSize=14f;v.minWidth=0;v.minimumWidth=0;v.setTextColor(ink);tile(v,if(v==ask)0xffffe675.toInt() else -1)}
             if(v is android.view.ViewGroup)for(i in 0 until v.childCount)style(v.getChildAt(i))
         }
-        tile(brief,ink);tile(voice,ink);voice.setTextColor(mint);tile(output,-1);tile(input,-1);tile(history,0xffe3f1ee.toInt());tile(privacy,-1)
+        fun put(v:android.view.View){
+            (v.parent as? android.view.ViewGroup)?.removeView(v)
+            layout.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        }
+        fun addRoom(){
+            val e=EditText(this).apply{hint="예: 고성 현장";isSaveEnabled=false}
+            secure(AlertDialog.Builder(this).setTitle("카테고리 추가").setView(e).setPositiveButton("추가"){_,_->
+                val name=e.text.toString().trim()
+                if(name.contains(":") || name.length !in 1..24 || name in rooms || name.contains('\n') || db.has(name) || name in listOf("tasks","profile","categories","ratesUse","historyUse","profileUse","tasksUse"))toast("중복되지 않는 이름을 24자 이내로 입력하세요.")
+                else {rooms+=name;saveField("categories",org.json.JSONArray(rooms.toList()).toString());jump(0)}
+            }.setNegativeButton("취소",null))
+        }
+        fun openRoom(name:String){
+            room=name;draft="";output.text="";input.setText("");timer.text="";tts?.stop();jump(2)
+        }
+        tile(brief,ink);tile(voice,ink);voice.setTextColor(mint);tile(output,-1);tile(input,-1);tile(privacy,-1)
+        output.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){}
+            override fun afterTextChanged(s:android.text.Editable?){output.visibility=if(s.isNullOrBlank())8 else 0;if(page==2)bottom()}
+        })
         jump={n->
             if(page==1 && n!=1){serial++;speech?.cancel();meter.progress=0;voice.text="마이크 꺼짐"}
-            page=n
-            privacy.text="본체 인터넷 권한 없음\n마이크 · "+(if(checkSelfPermission("android.permission.RECORD_AUDIO")==0)"허용" else "미허용")+"\n기기 인증 · 사용\n"+listOf("profileUse","historyUse","tasksUse","ratesUse").mapIndexed{i,k->listOf("기억","최근 대화","업무","환율")[i]+" · "+if(db.optString(k,"1")=="1")"포함" else "제외"}.joinToString("\n")
-            layout.removeAllViews()
-            pages[n].forEach{(it.parent as? android.view.ViewGroup)?.removeView(it);layout.addView(it,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})}
-            style(layout);style(nav);tile(nav.getChildAt(n),mint);scroll.scrollTo(0,0)
+            page=n;applyCapture()
+            layout.removeAllViews();dock.removeAllViews();(timer.parent as? android.view.ViewGroup)?.removeView(timer);(halt.parent as? android.view.ViewGroup)?.removeView(halt)
+            if(n!=2)getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(input.windowToken,0)
+            root.setBackgroundColor(if(n==2)0xffbbd1e2.toInt() else 0xfff4f7fa.toInt())
+            when(n){
+                0->{
+                    put(label("채비서    /    오늘",24f));put(brief);put(tasks)
+                    put(label("카테고리",20f))
+                    rooms.toList().chunked(2).forEach{pair->put(row(*pair.map{name->button(name+"  ›"){openRoom(name)}}.toTypedArray()))}
+                    put(button("＋ 카테고리 추가"){addRoom()})
+                    put(button("업무 연결 현황 보기"){jump(5)})
+                    if(!ready())put(button("처음 설정 · 모델 파일 선택"){jump(3)})
+                }
+                4->{
+                    put(label("대화 내역",25f))
+                    rooms.sortedByDescending{db.optLong("time:"+it)}.forEach{name->
+                        val last=db.optString(name).trim().substringAfterLast("채비서 · ").replace('\n',' ').take(48)
+                        put(button(name+"   ›\n"+last.ifBlank{"대화 시작"}){openRoom(name)}.apply{gravity=android.view.Gravity.START})
+                    }
+                }
+                2->{
+                    put(row(button("‹ 목록"){jump(4)},label(room,18f),read))
+                    put(label(if(capture)"캡처 허용 · 공유 전에 개인정보를 가려 주세요" else "화면 캡처 보호 중",12f))
+                    if(!ready()){put(guide);put(select)}
+                    put(thread);put(output)
+                    output.visibility=if(output.text.isBlank())8 else 0
+                    val line=LinearLayout(this).apply{
+                        addView(timer,LinearLayout.LayoutParams(0,-2,1f))
+                        addView(halt)
+                    }
+                    dock.addView(line);dock.addView(send);transcript()
+                }
+                1->{
+                    put(label("한국어 음성 입력",23f));put(voice);put(meter);put(heard)
+                    put(row(button("다시 듣기"){listen()},button("완료"){speech?.stopListening()},button("닫기"){jump(2)}))
+                    put(button("대화에서 확인 후 전송"){jump(2)})
+                }
+                5->{
+                    put(label("업무 연결",24f));put(label("앱 내부 · 할 일 등록, 기한 정리, 완료 처리"))
+                    put(label(if(packageManager.checkSignatures(packageName,"kr.chae.connect.lab")==0)"환율 · 같은 서명의 수집기 설치됨" else "환율 · 호환 수집기 필요"))
+                    put(label("ChatGPT · 개발 요청만 공유 가능\n\n캘린더 · 미연결, 일정 초안 검토 후 저장 방식 예정\n\n사진·파일 · 미연결, 선택 자료만 읽는 방식 예정\n\n카카오톡 · 대화 읽기 및 자동 발송 없음"))
+                    put(button("카테고리로"){jump(0)})
+                }
+                else->{
+                    put(label("설정",25f));put(guide);put(select);put(output);put(profile)
+                    put(button("대화 캡처  ·  "+if(capture)"허용" else "차단"){capture=!capture;pref.edit().putBoolean("capture",capture).apply();jump(3)})
+                    put(button("답변 길이  ·  "+lengths[mode]){AlertDialog.Builder(this).setItems(lengths){_,i->mode=i;pref.edit().putInt("mode",i).apply();jump(3)}.show()})
+                    put(button("대기 제한  ·  $limit 초"){AlertDialog.Builder(this).setItems(delay.map{"$it 초"}.toTypedArray()){_,i->limit=delay[i];pref.edit().putInt("limit",limit).apply();jump(3)}.show()})
+                    put(button("업무 연결 현황"){jump(5)})
+                    put(button("마이크 권한 설정"){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+packageName)))})
+                    put(button("답변에 사용할 정보"){
+                        val keys=arrayOf("profileUse","historyUse","tasksUse","ratesUse")
+                        val flags=BooleanArray(4){db.optString(keys[it],"1")=="1"}
+                        AlertDialog.Builder(this).setMultiChoiceItems(arrayOf("내 기억","현재 방 대화","관련 업무","관련 환율"),flags){_,i,v->flags[i]=v}.setPositiveButton("적용"){_,_->keys.forEachIndexed{i,k->saveField(k,if(flags[i])"1" else "0")}}.show()
+                    })
+                    put(button("개발 요청"){development()});(erase as Button).text="$room 대화 삭제";put(erase);put(help)
+                }
+            }
+            style(layout);style(nav);style(dock);tile(nav.getChildAt(when(n){0->0;3,5->2;else->1}),mint)
+            if(n!=2)run{screen.scrollTo(0,0)}
         }
         jump(0);setContentView(root)
     }
+    override fun onBackPressed(){if(generating){stop("중지 요청");return};when(page){2->jump(4);1->jump(2);0->super.onBackPressed();else->jump(0)}}
     private val worker = Executors.newSingleThreadExecutor()
     private val model by lazy { File(noBackupFilesDir, "local.litertlm") }
     private lateinit var output: TextView
@@ -336,7 +446,7 @@ class MainActivity : Activity() {
         }
         val title = TextView(this).apply { text = "채비서 한국어"; textSize = 25f }
         val help = Button(this).apply {
-            text = "도움말 보기 · 이 화면만 캡처 가능"
+            text = "사용 도움말"
             setOnClickListener { startActivity(Intent(this@MainActivity,HelpActivity::class.java).putExtra("ready",ready())) }
         }
         guide = TextView(this).apply {
@@ -364,14 +474,21 @@ class MainActivity : Activity() {
             imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         }
         ask = Button(this).apply {
-            text = "채비서에게 물어보기"
+            text = "전송"
             isEnabled = ready()
             setOnClickListener {
                 val message = input.text.toString().trim()
                 val current=room
                 fun use(k:String,v:String)=if(db.optString(k,"1")=="1")v else ""
-                val context=use("tasksUse",top().take(400))+" "+use("ratesUse",rates)+" "+use("profileUse",db.optString("profile"))+" "+use("historyUse",db.optString(current).takeLast(if(mode==0)250 else 900))
+                val context=listOf(
+                    if(Regex("업무|오늘 할|일정|할 일|마감").containsMatchIn(message)) use("tasksUse",top().take(350)) else "",
+                    if(message.contains("환율"))use("ratesUse",rates) else "",
+                    use("profileUse",db.optString("profile").take(250)),
+                    use("historyUse",db.optString(current).takeLast(if(mode==0)350 else 1000))
+                ).filter{it.isNotBlank()}.joinToString("\n")
                 if(message.isBlank()){input.error="질문을 입력하세요";return@setOnClickListener}
+                draft=message
+                transcript()
                 val length=listOf("한 문장으로","세 문장 이내로","근거와 순서를 자세히")[mode]
                 val start=android.os.SystemClock.elapsedRealtime()
                 val bound=limit
@@ -399,7 +516,7 @@ class MainActivity : Activity() {
                         session=chat
                         try{
                             runBlocking {
-                                chat.sendMessageAsync("당신은 개인 비서 채비서입니다. 한국어로만 $length 답하세요. 참고: $context\n질문: $message").collect{chunk->
+                                chat.sendMessageAsync("당신은 채비서입니다. 한국어로만 $length 답하세요. 일상 대화에는 자연스럽게 대답하고 질문과 관련 없는 업무는 언급하지 마세요. 모르는 내용은 지어내지 마세요.\n이전 대화와 참고 자료:\n$context\n질문: $message").collect{chunk->
                                     if(abort)throw CancellationException()
                                     buf.append(chunk.toString())
                                     if(first==0L)first=android.os.SystemClock.elapsedRealtime()-start
@@ -410,16 +527,25 @@ class MainActivity : Activity() {
                         }finally{session=null}
                     }
                     if(abort)return@work "중지됨"
-                    val response=buf.toString().trim()
+                    var response=buf.toString().trim()
+                    if(!abort && response.any{it in 'a'..'z' || it in 'A'..'Z'} && response.none{it in '가'..'힣'}){
+                        active.createConversation().use { retry->
+                            session=retry
+                            try{ if(!abort) response=retry.sendMessage("다음 문장을 한국어로 번역해 주세요. 번역만 출력하세요.\n"+response.take(800)).toString().trim() }
+                            finally{session=null}
+                        }
+                    }
                     if(response.isEmpty())return@work "응답 없음 · 다시 시도하세요"
                     runOnUiThread{timer.removeCallbacks(tick);timer.text="첫 응답 ${first}ms"}
                     runOnUiThread {
-                        if(!isDestroyed){
+                        if(!isDestroyed && !abort){
+                            draft=""
+                            db.put("time:"+current,System.currentTimeMillis())
                             saveField(current,(db.optString(current)+"\n나 · "+message+"\n채비서 · "+response+"\n").takeLast(12000))
                             input.setText("")
                         }
                     }
-                    response + "\n\n처리 시간 " + (android.os.SystemClock.elapsedRealtime() - start) + " ms"
+                    ""
                 }
             }
         }
@@ -480,6 +606,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 if(!isDestroyed) {
+                    if(generating && draft.isNotEmpty()){draft="";transcript()}
                     if(generating && abort)output.text="답변을 중지했습니다." else output.text=answer
                     if(generating && timer.text.startsWith("처리 중"))timer.text="처리 종료"
                     generating=false;abort=false
@@ -507,10 +634,10 @@ class HelpActivity : Activity() {
         val ready = if(intent.getBooleanExtra("ready",false)) "파일 등록 완료" else "파일 선택 전"
         page.addView(TextView(this).apply {
             textSize = 18f
-            text = """채비서 한국어 1.5.0
+            text = """채비서 한국어 1.6.0
 $ready
 
-이 도움말은 캡처할 수 있습니다.
+대화 캡처는 설정에서 변경할 수 있습니다.
 대화 내용은 여기에 표시되지 않습니다.
 
 파일을 고를 때

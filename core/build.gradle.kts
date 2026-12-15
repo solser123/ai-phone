@@ -14,8 +14,8 @@ android {
         applicationId = "kr.chae.korean.lab"
         minSdk = 31
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.5.0"
+        versionCode = 16
+        versionName = "1.6.0"
     }
 }
 dependencies { implementation("com.google.ai.edge.litertlm:litertlm-android:0.16.1") }
